@@ -19,8 +19,14 @@ export class UIManager {
     this.powerUpContainer = null;
     this.bossBarContainer = null;
 
+    this.joyHalo = null;
+    this.joyBase = null;
+    this.joyThumb = null;
+    this.jumpPad = null;
     this.touchMetrics = null;
     this.pointerListenersBound = false;
+    this.activeJoyPointerId = null;
+    this.activeJumpPointerId = null;
 
     this.lastStats = {
       lives: initData.maxLives || 3,
@@ -299,115 +305,221 @@ export class UIManager {
 
     if (!(mode === 'always' || (mode === 'auto' && touchCapable))) {
       this.touchMetrics = null;
+      this.joyHalo = null;
       this.joyBase = null;
       this.joyThumb = null;
       this.jumpPad = null;
+      this.activeJoyPointerId = null;
+      this.activeJumpPointerId = null;
       this.gameScene.playerController?.setVirtualInput({ moveX: 0, left: false, right: false, jump: false });
       return;
     }
 
     const isPortrait = height > width;
-    const joyRadius = isPortrait ? 58 : 54;
-    const padXLeft = Math.max(24, safe.left + 20);
-    const padXRight = Math.max(24, safe.right + 20);
-    const padBottom = Math.max(24, bottomPad + 20);
+    const rect = this.scene.game?.canvas?.getBoundingClientRect?.();
+    const bounds = this.scene.scale.canvasBounds;
+    const cssW = (rect && rect.width > 0 ? rect.width : bounds?.width) || window.innerWidth || width;
+    const cssH = (rect && rect.height > 0 ? rect.height : bounds?.height) || window.innerHeight || height;
+    const pxToLogical = Math.max(width / Math.max(1, cssW), height / Math.max(1, cssH));
+    const minCss = Math.min(cssW, cssH);
 
-    const joyBaseX = padXLeft + joyRadius + 16;
-    const joyBaseY = height - padBottom - joyRadius - 12;
-    const jumpX = width - padXRight - joyRadius - 14;
-    const jumpY = height - padBottom - joyRadius - 12;
+    // Responsive large mobile analog & jump pad scaled to actual phone dimensions
+    const targetCssJoyRadius = isPortrait
+      ? Phaser.Math.Clamp(minCss * 0.165, 58, 76)
+      : Phaser.Math.Clamp(minCss * 0.155, 56, 74);
+
+    const joyRadius = Math.round(Phaser.Math.Clamp(targetCssJoyRadius * pxToLogical, 74, 112));
+    const thumbRadius = Math.round(joyRadius * 0.44);
+    const jumpRadius = Math.round(joyRadius * 0.9);
+    const maxTravel = Math.round(joyRadius - thumbRadius * 0.42);
+
+    const padXLeft = Math.max(18, safe.left + 14);
+    const padXRight = Math.max(18, safe.right + 14);
+    const padBottom = Math.max(18, bottomPad + 14);
+
+    const joyBaseX = padXLeft + joyRadius + Math.round(joyRadius * 0.14);
+    const joyBaseY = height - padBottom - joyRadius - Math.round(joyRadius * 0.08);
+    const jumpX = width - padXRight - jumpRadius - Math.round(joyRadius * 0.14);
+    const jumpY = height - padBottom - jumpRadius - Math.round(joyRadius * 0.08);
 
     this.touchMetrics = {
       width,
+      height,
+      hudGuardY: Math.max(84, safe.top + 80),
       joyBaseX,
       joyBaseY,
       joyRadius,
+      thumbRadius,
+      maxTravel,
+      joyGrabRadius: Math.round(joyRadius * 1.7),
       jumpX,
-      jumpY
+      jumpY,
+      jumpRadius,
+      jumpHitRadius: Math.round(jumpRadius * 1.48)
     };
 
-    this.joyBase = this.scene.add.circle(joyBaseX, joyBaseY, joyRadius, 0x10253b, 0.38)
-      .setStrokeStyle(4, 0x7ef0e8, 0.72);
-    this.joyThumb = this.scene.add.circle(joyBaseX, joyBaseY, 27, 0x48dbfb, 0.84)
-      .setStrokeStyle(3, 0xffffff, 0.95);
+    // Soft outer touch-zone halo + crisp analog ring + directional cues
+    this.joyHalo = this.scene.add.circle(joyBaseX, joyBaseY, Math.round(joyRadius * 1.15), 0x7ef0e8, 0.12)
+      .setStrokeStyle(2, 0x7ef0e8, 0.25);
 
-    this.jumpPad = this.scene.add.container(jumpX, jumpY).setAlpha(0.74);
-    const jCircle = this.scene.add.circle(0, 0, joyRadius, 0x4cd137, 0.86).setStrokeStyle(4, 0xffffff, 0.95);
+    this.joyBase = this.scene.add.circle(joyBaseX, joyBaseY, joyRadius, 0x10253b, 0.44)
+      .setStrokeStyle(4.5, 0x7ef0e8, 0.8);
+
+    const arrowOffset = Math.round(joyRadius * 0.68);
+    const arrowStyle = {
+      fontFamily: 'Fredoka, Nunito, sans-serif',
+      fontSize: `${Math.max(16, Math.round(joyRadius * 0.23))}px`,
+      fontStyle: 'bold',
+      color: '#bfefff'
+    };
+    const leftCue = this.scene.add.text(joyBaseX - arrowOffset, joyBaseY, '◀', arrowStyle)
+      .setOrigin(0.5)
+      .setAlpha(0.62);
+    const rightCue = this.scene.add.text(joyBaseX + arrowOffset, joyBaseY, '▶', arrowStyle)
+      .setOrigin(0.5)
+      .setAlpha(0.62);
+
+    this.joyThumb = this.scene.add.circle(joyBaseX, joyBaseY, thumbRadius, 0x48dbfb, 0.88)
+      .setStrokeStyle(4, 0xffffff, 0.96);
+
+    this.jumpPad = this.scene.add.container(jumpX, jumpY).setAlpha(0.78);
+    const jHalo = this.scene.add.circle(0, 0, Math.round(jumpRadius * 1.14), 0x7effa1, 0.14);
+    const jCircle = this.scene.add.circle(0, 0, jumpRadius, 0x4cd137, 0.88).setStrokeStyle(4.5, 0xffffff, 0.96);
     const jTxt = this.scene.add.text(0, 0, '▲\nLOMPAT', {
       fontFamily: 'Fredoka, Nunito, sans-serif',
-      fontSize: '16px',
+      fontSize: `${Math.max(17, Math.round(jumpRadius * 0.26))}px`,
       fontStyle: 'bold',
       align: 'center',
       color: '#ffffff',
       stroke: '#144524',
-      strokeThickness: 4
+      strokeThickness: 4.5
     }).setOrigin(0.5);
-    this.jumpPad.add([jCircle, jTxt]);
+    this.jumpPad.add([jHalo, jCircle, jTxt]);
 
-    this.touchRoot.add([this.joyBase, this.joyThumb, this.jumpPad]);
+    this.touchRoot.add([this.joyHalo, this.joyBase, leftCue, rightCue, this.joyThumb, this.jumpPad]);
 
     if (!this.pointerListenersBound) {
       this.pointerListenersBound = true;
 
-      const syncPointers = () => {
+      const getActivePointers = () => {
+        const list = this.scene.input.manager?.pointers || [];
+        return list.filter((p) => p && p.isDown);
+      };
+
+      const findPointerById = (id) => {
+        if (id === null || id === undefined) return null;
+        return getActivePointers().find((p) => p.id === id) || null;
+      };
+
+      const applyTouchOutput = () => {
         const m = this.touchMetrics;
         if (!m || !this.joyThumb || !this.jumpPad) return;
 
         if (this.scene.isPaused || this.scene.hasModal) {
+          this.activeJoyPointerId = null;
+          this.activeJumpPointerId = null;
           this.joyThumb.setPosition(m.joyBaseX, m.joyBaseY);
+          this.joyBase.setFillStyle(0x10253b, 0.44);
+          this.jumpPad.setAlpha(0.78);
           this.gameScene.playerController?.setVirtualInput({ moveX: 0, left: false, right: false, jump: false });
           return;
         }
 
-        const pointers = [this.scene.input.pointer1, this.scene.input.pointer2, this.scene.input.mousePointer];
+        const joyPtr = findPointerById(this.activeJoyPointerId);
+        if (!joyPtr) this.activeJoyPointerId = null;
+
+        const jumpPtr = findPointerById(this.activeJumpPointerId);
+        if (!jumpPtr) this.activeJumpPointerId = null;
+
         let moveX = 0;
-        let jumpDown = false;
-        let joyFound = false;
+        if (joyPtr) {
+          const dx = joyPtr.x - m.joyBaseX;
+          const dy = joyPtr.y - m.joyBaseY;
+          const dist = Math.hypot(dx, dy);
+          const clampedDist = Math.min(m.maxTravel, dist);
+          const angle = Math.atan2(dy, dx);
+          this.joyThumb.setPosition(
+            m.joyBaseX + Math.cos(angle) * clampedDist,
+            m.joyBaseY + Math.sin(angle) * clampedDist
+          );
+          this.joyBase.setFillStyle(0x163859, 0.64);
 
-        for (const p of pointers) {
-          if (!p || !p.isDown) continue;
-          const distJoy = Phaser.Math.Distance.Between(p.x, p.y, m.joyBaseX, m.joyBaseY);
-          if (distJoy <= 145 && p.x < m.width * 0.5) {
-            joyFound = true;
-            const clampedDist = Math.min(m.joyRadius - 8, distJoy);
-            const angle = Math.atan2(p.y - m.joyBaseY, p.x - m.joyBaseX);
-            this.joyThumb.setPosition(
-              m.joyBaseX + Math.cos(angle) * clampedDist,
-              m.joyBaseY + Math.sin(angle) * clampedDist
-            );
-            moveX = (Math.cos(angle) * clampedDist) / (m.joyRadius - 8);
+          const rawX = Phaser.Math.Clamp(dx / Math.max(1, m.maxTravel), -1, 1);
+          const absRaw = Math.abs(rawX);
+          if (absRaw > 0.12) {
+            moveX = Math.sign(rawX) * Math.min(1, (absRaw - 0.12) / 0.48);
           }
-
-          if (Phaser.Math.Distance.Between(p.x, p.y, m.jumpX, m.jumpY) <= 90) {
-            jumpDown = true;
-          }
-        }
-
-        if (!joyFound) {
+        } else {
           this.joyThumb.setPosition(m.joyBaseX, m.joyBaseY);
+          this.joyBase.setFillStyle(0x10253b, 0.44);
         }
-        this.jumpPad.setAlpha(jumpDown ? 0.98 : 0.74);
+
+        const jumpDown = Boolean(jumpPtr);
+        this.jumpPad.setAlpha(jumpDown ? 1 : 0.78);
+        this.jumpPad.setScale(jumpDown ? 0.94 : 1);
+
         this.gameScene.playerController?.setVirtualInput({
           moveX,
-          left: moveX < -0.22,
-          right: moveX > 0.22,
+          left: moveX < -0.14,
+          right: moveX > 0.14,
           jump: jumpDown
         });
       };
 
-      const onDown = () => {
+      const onDown = (p) => {
         AudioManager.init();
-        syncPointers();
+        const m = this.touchMetrics;
+        if (!m || !p || this.scene.isPaused || this.scene.hasModal) {
+          applyTouchOutput();
+          return;
+        }
+
+        // Ignore taps inside the top HUD button zone
+        if (p.y >= m.hudGuardY) {
+          const distJoy = Phaser.Math.Distance.Between(p.x, p.y, m.joyBaseX, m.joyBaseY);
+          const distJump = Phaser.Math.Distance.Between(p.x, p.y, m.jumpX, m.jumpY);
+
+          const inLeftControlZone =
+            p.x < m.width * 0.48 && (distJoy <= m.joyGrabRadius || p.y >= m.joyBaseY - m.joyRadius * 1.8);
+          const inRightJumpZone =
+            distJump <= m.jumpHitRadius || (p.x >= m.width * 0.52 && p.y >= m.jumpY - m.jumpRadius * 1.7);
+
+          if (inLeftControlZone && this.activeJoyPointerId === null) {
+            this.activeJoyPointerId = p.id;
+          } else if (inRightJumpZone && this.activeJumpPointerId === null) {
+            this.activeJumpPointerId = p.id;
+          }
+        }
+
+        applyTouchOutput();
+      };
+
+      const onUpOrOut = (p) => {
+        if (p) {
+          if (p.id === this.activeJoyPointerId) this.activeJoyPointerId = null;
+          if (p.id === this.activeJumpPointerId) this.activeJumpPointerId = null;
+        }
+        applyTouchOutput();
+      };
+
+      const onGameOut = () => {
+        this.activeJoyPointerId = null;
+        this.activeJumpPointerId = null;
+        applyTouchOutput();
       };
 
       this.scene.input.on('pointerdown', onDown);
-      this.scene.input.on('pointermove', syncPointers);
-      this.scene.input.on('pointerup', syncPointers);
+      this.scene.input.on('pointermove', applyTouchOutput);
+      this.scene.input.on('pointerup', onUpOrOut);
+      this.scene.input.on('pointerupoutside', onUpOrOut);
+      this.scene.input.on('gameout', onGameOut);
 
       this.scene.events.once('shutdown', () => {
         this.scene.input.off('pointerdown', onDown);
-        this.scene.input.off('pointermove', syncPointers);
-        this.scene.input.off('pointerup', syncPointers);
+        this.scene.input.off('pointermove', applyTouchOutput);
+        this.scene.input.off('pointerup', onUpOrOut);
+        this.scene.input.off('pointerupoutside', onUpOrOut);
+        this.scene.input.off('gameout', onGameOut);
       });
     }
   }

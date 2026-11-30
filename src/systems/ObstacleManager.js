@@ -28,6 +28,8 @@ export class ObstacleManager {
 
     this.staticGround = scene.physics.add.staticGroup();
     this.slipperyTiles = scene.physics.add.staticGroup();
+    this.oneWayPlatforms = scene.physics.add.staticGroup();
+    this.oneWaySlipperyPlatforms = scene.physics.add.staticGroup();
     this.ropeBridgeTiles = scene.physics.add.staticGroup();
     this.movingPlatforms = scene.physics.add.group({ allowGravity: false, immovable: true });
     this.crumblePlatforms = scene.physics.add.group({ allowGravity: false, immovable: true });
@@ -81,17 +83,23 @@ export class ObstacleManager {
       }
     }
 
-    // Static elevated platforms
+    // Static elevated platforms (one-way from below/sides so springs & jumps never snag on underside or walls!)
     for (const plat of levelData.platforms || []) {
       for (let c = plat.startCol; c <= plat.endCol; c++) {
         const x = c * 64 + 32;
         const y = plat.row * 64 + 24;
         if (plat.slippery) {
-          const ice = this.slipperyTiles.create(x, y, 'ice_slippery').setScale(1, 0.72);
+          const ice = this.oneWaySlipperyPlatforms.create(x, y, 'ice_slippery').setScale(1, 0.72);
           ice.refreshBody();
+          ice.body.checkCollision.down = false;
+          ice.body.checkCollision.left = false;
+          ice.body.checkCollision.right = false;
         } else {
-          const tile = this.staticGround.create(x, y, w.tileKey).setScale(1, 0.72);
+          const tile = this.oneWayPlatforms.create(x, y, w.tileKey).setScale(1, 0.72);
           tile.refreshBody();
+          tile.body.checkCollision.down = false;
+          tile.body.checkCollision.left = false;
+          tile.body.checkCollision.right = false;
         }
       }
     }
@@ -135,6 +143,9 @@ export class ObstacleManager {
         const tile = this.crumblePlatforms.create(x, y, tex, 0);
         tile.setImmovable(true);
         tile.body.setAllowGravity(false);
+        tile.body.checkCollision.down = false;
+        tile.body.checkCollision.left = false;
+        tile.body.checkCollision.right = false;
         tile.body.setSize(60, 28);
         tile.body.setOffset(2, 4);
         tile.homeX = x;
@@ -151,6 +162,9 @@ export class ObstacleManager {
         const sp = this.vanishPlatforms.create((vp.col + i) * 64 + 32, vp.row * 64 + 20, 'tile_vanish', 0);
         sp.setImmovable(true);
         sp.body.setAllowGravity(false);
+        sp.body.checkCollision.down = false;
+        sp.body.checkCollision.left = false;
+        sp.body.checkCollision.right = false;
         sp.body.setSize(56, 26);
         sp.body.setOffset(4, 8);
         groupSprites.push(sp);
@@ -165,13 +179,15 @@ export class ObstacleManager {
     // Spring Pads & Bouncy Mushrooms (#15)
     for (const s of levelData.springs || []) {
       const sp = this.springPads.create(s.col * 64 + 32, s.row * 64 - 22, 'spring_pad', 0);
-      sp.body.setSize(48, 28);
-      sp.body.setOffset(8, 18);
+      sp.body.setSize(52, 34);
+      sp.body.setOffset(6, 12);
+      sp.nextTriggerAt = 0;
     }
     for (const m of levelData.mushrooms || []) {
       const mush = this.mushrooms.create(m.col * 64 + 32, m.row * 64 - 30, 'mushroom_bounce', 0);
-      mush.body.setSize(48, 34);
-      mush.body.setOffset(8, 28);
+      mush.body.setSize(52, 38);
+      mush.body.setOffset(6, 24);
+      mush.nextTriggerAt = 0;
     }
 
     // Ground Spikes (#2)
@@ -314,22 +330,72 @@ export class ObstacleManager {
     b.lifespan = 5200;
   }
 
+  hasSolidTileAbove(tile) {
+    const checkGroup = (group) => {
+      const children = group.getChildren();
+      for (let i = 0; i < children.length; i++) {
+        const other = children[i];
+        if (!other.active || !other.body || other === tile) continue;
+        if (
+          Math.abs(other.body.center.x - tile.body.center.x) < 42 &&
+          other.body.bottom <= tile.body.top + 8 &&
+          other.body.bottom >= tile.body.top - 72
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+    return checkGroup(this.staticGround) || checkGroup(this.slipperyTiles);
+  }
+
+  applyLedgeCornerForgiveness(player, tile) {
+    if (
+      !(player.body.blocked.down || player.body.touching.down) &&
+      player.body.velocity.y >= -150 &&
+      player.body.bottom > tile.body.top + 1 &&
+      player.body.bottom <= tile.body.top + 18 &&
+      (player.body.center.x < tile.body.left + 14 || player.body.center.x > tile.body.right - 14) &&
+      !this.hasSolidTileAbove(tile)
+    ) {
+      const lift = player.body.bottom - tile.body.top + 1;
+      player.y -= lift;
+      player.body.y -= lift;
+      player.body.velocity.y = Math.max(0, player.body.velocity.y);
+    }
+    return true;
+  }
+
   setupCollisions(player, enemyGroup, onPlayerHit) {
-    this.scene.physics.add.collider(player, this.staticGround);
+    this.scene.physics.add.collider(player, this.staticGround, null, (p, tile) =>
+      this.applyLedgeCornerForgiveness(p, tile)
+    );
+    this.scene.physics.add.collider(player, this.oneWayPlatforms);
+    this.scene.physics.add.collider(player, this.oneWaySlipperyPlatforms, () => {
+      player.onSlipperyIce = true;
+    });
     this.scene.physics.add.collider(player, this.ropeBridgeTiles);
     this.scene.physics.add.collider(player, this.movingPlatforms);
     this.scene.physics.add.collider(player, this.puzzleGates);
     this.scene.physics.add.collider(this.boulderPool, this.staticGround);
+    this.scene.physics.add.collider(this.boulderPool, this.oneWayPlatforms);
 
     if (enemyGroup) {
       this.scene.physics.add.collider(enemyGroup, this.ropeBridgeTiles);
       this.scene.physics.add.collider(enemyGroup, this.slipperyTiles);
+      this.scene.physics.add.collider(enemyGroup, this.oneWayPlatforms);
+      this.scene.physics.add.collider(enemyGroup, this.oneWaySlipperyPlatforms);
     }
 
-    // Slippery Ice sets ice friction
-    this.scene.physics.add.collider(player, this.slipperyTiles, () => {
-      player.onSlipperyIce = true;
-    });
+    // Slippery Ice sets ice friction + corner forgiveness
+    this.scene.physics.add.collider(
+      player,
+      this.slipperyTiles,
+      () => {
+        player.onSlipperyIce = true;
+      },
+      (p, tile) => this.applyLedgeCornerForgiveness(p, tile)
+    );
 
     // Crumbling Platform shakes then drops, then regenerates safely!
     this.scene.physics.add.collider(player, this.crumblePlatforms, (p, tile) => {
@@ -368,31 +434,45 @@ export class ObstacleManager {
     // Vanishing Platforms
     this.scene.physics.add.collider(player, this.vanishPlatforms);
 
-    // Spring Pads & Mushrooms
-    this.scene.physics.add.collider(player, this.springPads, (p, sp) => {
-      if (p.body.touching.down || p.y < sp.y - 8) {
-        p.setVelocityY(-845);
-        p.jumpsUsed = 1;
-        AudioManager.playSpring();
-        sp.setFrame(1);
-        this.scene.emitSparkles(sp.x, sp.y - 16, 0x7effa1, 12);
-        this.scene.time.delayedCall(220, () => {
-          if (sp.active) sp.setFrame(0);
-        });
-      }
+    // Spring Pads & Mushrooms (overlap-based so running into spring preserves horizontal speed & launches accurately!)
+    this.scene.physics.add.overlap(player, this.springPads, (p, sp) => {
+      const now = this.scene.time.now;
+      if (now < (sp.nextTriggerAt || 0)) return;
+      if (p.body.velocity.y < -220 && p.body.bottom < sp.body.top + 10) return;
+      if (p.body.bottom < sp.body.top) return;
+
+      sp.nextTriggerAt = now + 200;
+      p.y = Math.min(p.y, sp.body.top - p.body.height * 0.5 - 2);
+      p.setVelocityY(-970);
+      p.jumpsUsed = 1;
+      p.isDoubleJumping = false;
+      p.springLaunchTimer = 420;
+      AudioManager.playSpring();
+      sp.setFrame(1);
+      this.scene.emitSparkles(sp.x, sp.y - 16, 0x7effa1, 14);
+      this.scene.time.delayedCall(220, () => {
+        if (sp.active) sp.setFrame(0);
+      });
     });
 
-    this.scene.physics.add.collider(player, this.mushrooms, (p, mush) => {
-      if (p.body.touching.down || p.y < mush.y - 10) {
-        p.setVelocityY(-795);
-        p.jumpsUsed = 1;
-        AudioManager.playSpring();
-        mush.setFrame(1);
-        this.scene.emitSparkles(mush.x, mush.y - 16, 0xffffff, 10);
-        this.scene.time.delayedCall(220, () => {
-          if (mush.active) mush.setFrame(0);
-        });
-      }
+    this.scene.physics.add.overlap(player, this.mushrooms, (p, mush) => {
+      const now = this.scene.time.now;
+      if (now < (mush.nextTriggerAt || 0)) return;
+      if (p.body.velocity.y < -220 && p.body.bottom < mush.body.top + 10) return;
+      if (p.body.bottom < mush.body.top) return;
+
+      mush.nextTriggerAt = now + 200;
+      p.y = Math.min(p.y, mush.body.top - p.body.height * 0.5 - 2);
+      p.setVelocityY(-835);
+      p.jumpsUsed = 1;
+      p.isDoubleJumping = false;
+      p.springLaunchTimer = 340;
+      AudioManager.playSpring();
+      mush.setFrame(1);
+      this.scene.emitSparkles(mush.x, mush.y - 16, 0xffffff, 12);
+      this.scene.time.delayedCall(220, () => {
+        if (mush.active) mush.setFrame(0);
+      });
     });
 
     // Quicksand & Water/Wind Current overlaps

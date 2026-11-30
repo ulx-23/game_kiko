@@ -34,6 +34,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.wasOnFloor = false;
     this.hasWon = false;
     this.stepDustTimer = 0;
+    this.springLaunchTimer = 0;
 
     // Environmental modifiers reset every frame by ObstacleManager
     this.externalPushX = 0;
@@ -130,6 +131,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.invulnTimer = 1500;
     this.jumpsUsed = 0;
     this.isDoubleJumping = false;
+    this.springLaunchTimer = 0;
     this.play('kiko-idle', true);
   }
 

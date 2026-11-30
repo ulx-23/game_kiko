@@ -64,8 +64,8 @@ export class PlayerController {
     // Gather PC + Android Virtual Joystick inputs
     const kbLeft = this.cursors.left.isDown || this.keys.a.isDown;
     const kbRight = this.cursors.right.isDown || this.keys.d.isDown;
-    const joyLeft = this.virtualInput.left || this.virtualInput.moveX < -0.22;
-    const joyRight = this.virtualInput.right || this.virtualInput.moveX > 0.22;
+    const joyLeft = this.virtualInput.left || this.virtualInput.moveX < -0.14;
+    const joyRight = this.virtualInput.right || this.virtualInput.moveX > 0.14;
 
     const moveLeft = kbLeft || joyLeft;
     const moveRight = kbRight || joyRight;
@@ -110,12 +110,16 @@ export class PlayerController {
       p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - delta);
     }
 
+    if (p.springLaunchTimer > 0) {
+      p.springLaunchTimer = Math.max(0, p.springLaunchTimer - delta);
+    }
+
     // Compute dynamic speed & jump force (with Power-Up & Quicksand/Ice modifiers)
     let maxSpeed = p.powerMods.speed ? 405 : p.baseMaxSpeed;
     if (p.inQuicksand) maxSpeed *= 0.52;
 
-    const accel = p.onSlipperyIce ? 860 : 2050;
-    const drag = p.onSlipperyIce ? 340 : 1900;
+    const accel = p.onSlipperyIce ? 860 : p.springLaunchTimer > 0 ? 2450 : 2050;
+    const drag = p.onSlipperyIce ? 340 : p.springLaunchTimer > 0 ? 1200 : 1900;
 
     if (moveLeft) {
       p.setFlipX(true);
@@ -168,7 +172,7 @@ export class PlayerController {
       p.play('kiko-double-jump', true);
     }
 
-    if (jumpJustReleased && p.body.velocity.y < -220) {
+    if (jumpJustReleased && p.body.velocity.y < -220 && p.springLaunchTimer <= 0) {
       p.setVelocityY(p.body.velocity.y * 0.6);
     }
 

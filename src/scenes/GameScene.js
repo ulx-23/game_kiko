@@ -161,7 +161,7 @@ export class GameScene extends Phaser.Scene {
       const mode = SaveManager.getSettings().touchControls;
       const touchVisible = mode === 'always' || (mode === 'auto' && isTouchDevice(this));
       const bottomPad = touchVisible && isPortrait
-        ? Math.min(200, extraH * 0.34)
+        ? Math.min(260, extraH * 0.4)
         : Math.min(64, extraH * 0.25);
 
       boundsY = -(extraH - bottomPad);
