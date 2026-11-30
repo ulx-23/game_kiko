@@ -1,12 +1,12 @@
 import Phaser from 'phaser';
 import { SaveManager } from './SaveManager.js';
 import { AudioManager } from './AudioManager.js';
-import { createCartoonButton } from './UIHelper.js';
+import { createCartoonButton, createFullscreenButton } from './UIHelper.js';
+import { getSafeInsets, isTouchDevice, isFullscreenAvailable } from './ResponsiveHelper.js';
 
 /**
- * UIManager — Handles professional mobile-grade HUD, Android Virtual Joystick,
- * Big Jump & Action Touch Buttons, Boss Health Bar, Active Power-Up Timers,
- * Mission Status, and Achievement Toast Notifications!
+ * UIManager — Handles responsive mobile/desktop HUD, Virtual Joystick,
+ * Jump Touch Button, Boss Health Bar, Active Power-Up Timers, and Mission Status.
  */
 export class UIManager {
   constructor(uiScene, gameScene, initData) {
@@ -14,176 +14,328 @@ export class UIManager {
     this.gameScene = gameScene;
     this.initData = initData;
 
-    this.joyActivePointer = null;
-    this.jumpActivePointer = null;
+    this.hudRoot = this.scene.add.container(0, 0).setDepth(50);
+    this.touchRoot = this.scene.add.container(0, 0).setDepth(200);
     this.powerUpContainer = null;
     this.bossBarContainer = null;
+
+    this.touchMetrics = null;
+    this.pointerListenersBound = false;
+
+    this.lastStats = {
+      lives: initData.maxLives || 3,
+      coins: 0,
+      totalCoins: 0,
+      liveStars: 0,
+      score: 0,
+      elapsedSec: 0,
+      missionDone: false,
+      faceFrame: 0
+    };
+    this.lastPowerUps = [];
+    this.lastBossInfo = { visible: false, name: '', hp: 0, maxHp: 1 };
   }
 
   buildHUD() {
+    this.hudRoot.removeAll(true);
+    this.touchRoot.removeAll(true);
+
     const { width, height } = this.scene.scale;
+    const safe = getSafeInsets(this.scene);
+    const leftPad = Math.max(12, safe.left + 10);
+    const rightPad = Math.max(12, safe.right + 10);
+    const topPad = Math.max(10, safe.top + 8);
+    const bottomPad = Math.max(0, safe.bottom);
+    const usableW = Math.max(300, width - leftPad - rightPad);
+
     const maxLives = this.initData.maxLives || 3;
+    const showFs = isFullscreenAvailable(this.scene);
+    const isCompactBtns = usableW < 900;
 
-    // 1. Top-Left Main Capsule: Kiko Portrait + Hearts + Coins + 3 Star Meter
-    const hudBg = this.scene.add.graphics();
-    hudBg.fillStyle(0x10253b, 0.84);
-    hudBg.fillRoundedRect(16, 12, 456, 62, 31);
-    hudBg.lineStyle(3.5, 0xffffff, 0.86);
-    hudBg.strokeRoundedRect(16, 12, 456, 62, 31);
+    // 1. Top-Right Utility Cluster: Fullscreen (if available), Mute, Pause
+    let cursorRightX = width - rightPad;
+    const btnH = isCompactBtns ? 48 : 54;
+    const btnY = topPad + btnH / 2;
 
-    this.kikoFace = this.scene.add.sprite(48, 43, 'kiko_face', 0).setScale(0.74);
+    const pauseW = isCompactBtns ? 56 : 74;
+    this.pauseBtn = createCartoonButton(this.scene, {
+      x: cursorRightX - pauseW / 2,
+      y: btnY,
+      width: pauseW,
+      height: btnH,
+      radius: isCompactBtns ? 18 : 22,
+      label: '❚❚',
+      fillTop: 0xffb338,
+      fillBottom: 0xe66b0b,
+      strokeColor: 0x612b02,
+      shadowColor: 0x612b02,
+      fontSize: isCompactBtns ? 19 : 22,
+      onClick: () => this.scene.togglePause()
+    });
+    this.hudRoot.add(this.pauseBtn);
+    cursorRightX -= pauseW + 8;
 
-    this.heartIcons = [];
-    for (let i = 0; i < maxLives; i++) {
-      const h = this.scene.add.image(96 + i * 28, 43, 'heart_item').setScale(0.6);
-      this.heartIcons.push(h);
+    const muteW = isCompactBtns ? 50 : 64;
+    this.muteBtn = createCartoonButton(this.scene, {
+      x: cursorRightX - muteW / 2,
+      y: btnY,
+      width: muteW,
+      height: btnH,
+      radius: isCompactBtns ? 18 : 22,
+      label: AudioManager.muted ? '🔇' : '🔊',
+      fillTop: 0x48dbfb,
+      fillBottom: 0x0abde3,
+      strokeColor: 0x084c61,
+      shadowColor: 0x084c61,
+      fontSize: isCompactBtns ? 19 : 22,
+      onClick: () => {
+        const m = AudioManager.toggleMute();
+        this.muteBtn.setLabel(m ? '🔇' : '🔊');
+      }
+    });
+    this.hudRoot.add(this.muteBtn);
+    cursorRightX -= muteW + 8;
+
+    if (showFs) {
+      const fsW = isCompactBtns ? 48 : 58;
+      this.fsBtn = createFullscreenButton(this.scene, {
+        x: cursorRightX - fsW / 2,
+        y: btnY,
+        width: fsW,
+        height: btnH,
+        radius: isCompactBtns ? 18 : 22,
+        fontSize: isCompactBtns ? 19 : 22,
+        iconOnly: true
+      });
+      if (this.fsBtn) {
+        this.hudRoot.add(this.fsBtn);
+        cursorRightX -= fsW + 8;
+      }
     }
 
-    const coinStartX = 104 + maxLives * 28 + 14;
-    this.hudCoinIcon = this.scene.add.sprite(coinStartX, 43, 'coin_sheet', 0).setScale(0.68).play('coin-spin');
-    this.coinTxt = this.scene.add.text(coinStartX + 20, 43, '0/0', {
+    const availTopW = cursorRightX - leftPad - 4;
+    const isStackedMode = availTopW < 540;
+    const isMediumMode = !isStackedMode && availTopW < 740;
+
+    // 2. Top-Left Main Capsule: Kiko Portrait + Hearts + Coins + 3 Star Meter
+    const leftCapH = isStackedMode ? 52 : isMediumMode ? 56 : 62;
+    const leftCapW = isStackedMode
+      ? Math.max(300, availTopW)
+      : isMediumMode
+      ? Math.min(395, availTopW - 215)
+      : Math.min(456, 330 + maxLives * 28);
+
+    const hudBg = this.scene.add.graphics();
+    hudBg.fillStyle(0x10253b, 0.84);
+    hudBg.fillRoundedRect(leftPad, topPad, leftCapW, leftCapH, leftCapH / 2);
+    hudBg.lineStyle(3.5, 0xffffff, 0.86);
+    hudBg.strokeRoundedRect(leftPad, topPad, leftCapW, leftCapH, leftCapH / 2);
+    this.hudRoot.add(hudBg);
+
+    const capCy = topPad + leftCapH / 2;
+    const compactScale = isStackedMode ? Math.min(1, leftCapW / 355) : isMediumMode ? 0.9 : 1;
+
+    this.kikoFace = this.scene.add.sprite(leftPad + 30 * compactScale, capCy, 'kiko_face', 0)
+      .setScale(0.72 * compactScale);
+    this.hudRoot.add(this.kikoFace);
+
+    const heartStartX = leftPad + 66 * compactScale;
+    const heartStep = (isStackedMode ? 23 : 28) * compactScale;
+    this.heartIcons = [];
+    for (let i = 0; i < maxLives; i++) {
+      const h = this.scene.add.image(heartStartX + i * heartStep, capCy, 'heart_item')
+        .setScale(0.58 * compactScale);
+      this.heartIcons.push(h);
+      this.hudRoot.add(h);
+    }
+
+    const coinStartX = heartStartX + maxLives * heartStep + 14 * compactScale;
+    this.hudCoinIcon = this.scene.add.sprite(coinStartX, capCy, 'coin_sheet', 0)
+      .setScale(0.65 * compactScale)
+      .play('coin-spin');
+    this.coinTxt = this.scene.add.text(coinStartX + 18 * compactScale, capCy, '0/0', {
       fontFamily: 'Fredoka, Nunito, sans-serif',
-      fontSize: '18px',
+      fontSize: `${Math.round(18 * Math.max(0.86, compactScale))}px`,
       fontStyle: 'bold',
       color: '#ffe047',
       stroke: '#2b1603',
       strokeThickness: 4
     }).setOrigin(0, 0.5);
+    this.hudRoot.add([this.hudCoinIcon, this.coinTxt]);
 
-    const starStartX = coinStartX + 96;
+    const starStartX = leftPad + leftCapW - 78 * compactScale;
+    const starStep = 28 * compactScale;
     this.starIcons = [];
     for (let s = 0; s < 3; s++) {
-      const st = this.scene.add.image(starStartX + s * 30, 43, 'star_sheet', 1).setScale(0.52);
+      const st = this.scene.add.image(starStartX + s * starStep, capCy, 'star_sheet', 1)
+        .setScale(0.5 * compactScale);
       this.starIcons.push(st);
+      this.hudRoot.add(st);
     }
 
-    // 2. Top-Center Level, Timer & Score Capsule (clean gap from left capsule!)
-    const centerX = width / 2 + 45;
-    const centerPill = this.scene.add.graphics();
-    centerPill.fillStyle(0x10253b, 0.82);
-    centerPill.fillRoundedRect(centerX - 130, 12, 260, 62, 28);
-    centerPill.lineStyle(2.5, 0xffffff, 0.78);
-    centerPill.strokeRoundedRect(centerX - 130, 12, 260, 62, 28);
+    // 3. Level, Timer & Score Capsule (Side-by-side on wide/medium, Row 2 bar on narrow portrait!)
+    let nextRowY = topPad + leftCapH + 8;
 
-    this.levelBadgeTxt = this.scene.add.text(
-      centerX,
-      28,
-      `LEVEL ${this.initData.levelNumber} • ⏱️ 00:00`,
-      {
+    if (!isStackedMode) {
+      const gapStart = leftPad + leftCapW + 12;
+      const gapEnd = cursorRightX - 8;
+      const centerW = Math.min(260, Math.max(195, gapEnd - gapStart));
+      const idealCx = width / 2 + 20;
+      const centerX = Phaser.Math.Clamp(idealCx, gapStart + centerW / 2, gapEnd - centerW / 2);
+
+      const centerPill = this.scene.add.graphics();
+      centerPill.fillStyle(0x10253b, 0.82);
+      centerPill.fillRoundedRect(centerX - centerW / 2, topPad, centerW, leftCapH, leftCapH / 2 - 2);
+      centerPill.lineStyle(2.5, 0xffffff, 0.78);
+      centerPill.strokeRoundedRect(centerX - centerW / 2, topPad, centerW, leftCapH, leftCapH / 2 - 2);
+      this.hudRoot.add(centerPill);
+
+      this.levelBadgeTxt = this.scene.add.text(
+        centerX,
+        topPad + leftCapH * 0.3,
+        `LEVEL ${this.initData.levelNumber} • ⏱️ 00:00`,
+        {
+          fontFamily: 'Fredoka, Nunito, sans-serif',
+          fontSize: isMediumMode ? '13px' : '15px',
+          fontStyle: 'bold',
+          color: '#7ef0e8'
+        }
+      ).setOrigin(0.5);
+
+      this.scoreTxt = this.scene.add.text(centerX, topPad + leftCapH * 0.68, 'Skor: 0', {
         fontFamily: 'Fredoka, Nunito, sans-serif',
-        fontSize: '15px',
+        fontSize: isMediumMode ? '17px' : '20px',
         fontStyle: 'bold',
-        color: '#7ef0e8'
-      }
-    ).setOrigin(0.5);
+        color: '#ffffff'
+      }).setOrigin(0.5);
+      this.hudRoot.add([this.levelBadgeTxt, this.scoreTxt]);
+    } else {
+      const barH = 34;
+      const centerPill = this.scene.add.graphics();
+      centerPill.fillStyle(0x10253b, 0.8);
+      centerPill.fillRoundedRect(leftPad, nextRowY, usableW, barH, 17);
+      centerPill.lineStyle(2, 0xffffff, 0.65);
+      centerPill.strokeRoundedRect(leftPad, nextRowY, usableW, barH, 17);
+      this.hudRoot.add(centerPill);
 
-    this.scoreTxt = this.scene.add.text(centerX, 52, 'Skor: 0', {
-      fontFamily: 'Fredoka, Nunito, sans-serif',
-      fontSize: '20px',
-      fontStyle: 'bold',
-      color: '#ffffff'
-    }).setOrigin(0.5);
+      this.levelBadgeTxt = this.scene.add.text(
+        leftPad + 16,
+        nextRowY + barH / 2,
+        `LEVEL ${this.initData.levelNumber} • ⏱️ 00:00`,
+        {
+          fontFamily: 'Fredoka, Nunito, sans-serif',
+          fontSize: '14px',
+          fontStyle: 'bold',
+          color: '#7ef0e8'
+        }
+      ).setOrigin(0, 0.5);
 
-    // Mission sub-pill under top-left
+      this.scoreTxt = this.scene.add.text(width - rightPad - 16, nextRowY + barH / 2, 'Skor: 0', {
+        fontFamily: 'Fredoka, Nunito, sans-serif',
+        fontSize: '16px',
+        fontStyle: 'bold',
+        color: '#ffffff'
+      }).setOrigin(1, 0.5);
+      this.hudRoot.add([this.levelBadgeTxt, this.scoreTxt]);
+      nextRowY += barH + 6;
+    }
+
+    // 4. Mission Sub-Pill
     if (this.initData.mission) {
+      const missionW = isStackedMode ? usableW : Math.min(340, usableW * 0.48);
       const mPill = this.scene.add.graphics();
-      mPill.fillStyle(0x10253b, 0.65);
-      mPill.fillRoundedRect(20, 82, 340, 30, 15);
-      this.missionTxt = this.scene.add.text(34, 97, `🎯 Misi: ${this.initData.mission.desc}`, {
+      mPill.fillStyle(0x10253b, 0.68);
+      mPill.fillRoundedRect(leftPad, nextRowY, missionW, 28, 14);
+      this.missionTxt = this.scene.add.text(leftPad + 12, nextRowY + 14, `🎯 Misi: ${this.initData.mission.desc}`, {
         fontFamily: 'Fredoka, Nunito, sans-serif',
         fontSize: '13px',
-        color: '#fff3b0'
+        color: '#fff3b0',
+        wordWrap: { width: missionW - 24 }
       }).setOrigin(0, 0.5);
+      this.hudRoot.add([mPill, this.missionTxt]);
+      nextRowY += 36;
+    } else {
+      this.missionTxt = null;
     }
 
-    // 3. Active Power-Up Badges Container
-    this.powerUpContainer = this.scene.add.container(24, 122);
+    // 5. Active Power-Up Badges Container
+    this.powerUpContainer = this.scene.add.container(leftPad + 2, nextRowY);
+    this.hudRoot.add(this.powerUpContainer);
 
-    // 4. Boss Health Bar (Hidden until Boss spawns)
-    this.bossBarContainer = this.scene.add.container(width / 2, 108).setVisible(false);
+    // 6. Boss Health Bar (Centered cleanly below HUD)
+    const bossBarW = Math.min(430, usableW - 16);
+    const bossBarY = isStackedMode ? nextRowY + 24 : topPad + leftCapH + 40;
+    this.bossBarW = bossBarW;
+    this.bossBarContainer = this.scene.add.container(width / 2, bossBarY).setVisible(false);
     const bBox = this.scene.add.graphics();
     bBox.fillStyle(0x2c0714, 0.9);
-    bBox.fillRoundedRect(-220, -22, 440, 44, 20);
+    bBox.fillRoundedRect(-bossBarW / 2, -21, bossBarW, 42, 20);
     bBox.lineStyle(3.5, 0xffd32a, 1);
-    bBox.strokeRoundedRect(-220, -22, 440, 44, 20);
+    bBox.strokeRoundedRect(-bossBarW / 2, -21, bossBarW, 42, 20);
     this.bossFill = this.scene.add.graphics();
     this.bossNameTxt = this.scene.add.text(0, -1, 'BOSS', {
       fontFamily: 'Fredoka, Nunito, sans-serif',
-      fontSize: '18px',
+      fontSize: bossBarW < 340 ? '15px' : '18px',
       fontStyle: 'bold',
       color: '#ffffff',
       stroke: '#2c0714',
       strokeThickness: 4
     }).setOrigin(0.5);
     this.bossBarContainer.add([bBox, this.bossFill, this.bossNameTxt]);
+    this.hudRoot.add(this.bossBarContainer);
 
-    // 5. Top-Right Mute & Big Pause Buttons
-    this.muteBtn = createCartoonButton(this.scene, {
-      x: width - 144,
-      y: 44,
-      width: 66,
-      height: 56,
-      radius: 24,
-      label: AudioManager.muted ? '🔇' : '🔊',
-      fillTop: 0x48dbfb,
-      fillBottom: 0x0abde3,
-      strokeColor: 0x084c61,
-      shadowColor: 0x084c61,
-      fontSize: 22,
-      onClick: () => {
-        const m = AudioManager.toggleMute();
-        this.muteBtn.setLabel(m ? '🔇' : '🔊');
-      }
-    });
+    // 7. Virtual Joystick & Jump Button
+    this.buildVirtualJoystickAndTouchButtons(width, height, safe, bottomPad);
 
-    this.pauseBtn = createCartoonButton(this.scene, {
-      x: width - 58,
-      y: 44,
-      width: 78,
-      height: 56,
-      radius: 24,
-      label: '❚❚',
-      fillTop: 0xffb338,
-      fillBottom: 0xe66b0b,
-      strokeColor: 0x612b02,
-      shadowColor: 0x612b02,
-      fontSize: 22,
-      onClick: () => this.scene.togglePause()
-    });
-
-    this.buildVirtualJoystickAndTouchButtons(width, height);
+    // Re-apply cached state after rebuild
+    this.updateHUD(this.lastStats);
+    this.updatePowerUps(this.lastPowerUps);
+    this.updateBossBar(this.lastBossInfo);
   }
 
-  buildVirtualJoystickAndTouchButtons(width, height) {
+  buildVirtualJoystickAndTouchButtons(width, height, safe, bottomPad) {
     const mode = SaveManager.getSettings().touchControls;
-    const isTouchDevice =
-      this.scene.sys.game.device.input.touch ||
-      navigator.maxTouchPoints > 0 ||
-      window.matchMedia('(pointer: coarse)').matches ||
-      window.innerWidth <= 960;
+    const touchCapable = isTouchDevice(this.scene);
 
-    if (!(mode === 'always' || (mode === 'auto' && isTouchDevice))) return;
+    if (!(mode === 'always' || (mode === 'auto' && touchCapable))) {
+      this.touchMetrics = null;
+      this.joyBase = null;
+      this.joyThumb = null;
+      this.jumpPad = null;
+      this.gameScene.playerController?.setVirtualInput({ moveX: 0, left: false, right: false, jump: false });
+      return;
+    }
 
-    // Left Thumb: Responsive Virtual Joystick (positioned low-left, semi-transparent so hazards stay visible!)
-    const joyBaseX = 118;
-    const joyBaseY = height - 102;
-    const joyRadius = 58;
+    const isPortrait = height > width;
+    const joyRadius = isPortrait ? 58 : 54;
+    const padXLeft = Math.max(24, safe.left + 20);
+    const padXRight = Math.max(24, safe.right + 20);
+    const padBottom = Math.max(24, bottomPad + 20);
+
+    const joyBaseX = padXLeft + joyRadius + 16;
+    const joyBaseY = height - padBottom - joyRadius - 12;
+    const jumpX = width - padXRight - joyRadius - 14;
+    const jumpY = height - padBottom - joyRadius - 12;
+
+    this.touchMetrics = {
+      width,
+      joyBaseX,
+      joyBaseY,
+      joyRadius,
+      jumpX,
+      jumpY
+    };
 
     this.joyBase = this.scene.add.circle(joyBaseX, joyBaseY, joyRadius, 0x10253b, 0.38)
-      .setStrokeStyle(4, 0x7ef0e8, 0.72)
-      .setDepth(200);
-    this.joyThumb = this.scene.add.circle(joyBaseX, joyBaseY, 28, 0x48dbfb, 0.82)
-      .setStrokeStyle(3, 0xffffff, 0.95)
-      .setDepth(201);
+      .setStrokeStyle(4, 0x7ef0e8, 0.72);
+    this.joyThumb = this.scene.add.circle(joyBaseX, joyBaseY, 27, 0x48dbfb, 0.84)
+      .setStrokeStyle(3, 0xffffff, 0.95);
 
-    // Right Thumb: Big Jump Button (supports Double Jump!)
-    const jumpX = width - 106;
-    const jumpY = height - 98;
-    this.jumpPad = this.scene.add.container(jumpX, jumpY).setAlpha(0.72).setDepth(200);
-    const jCircle = this.scene.add.circle(0, 0, 58, 0x4cd137, 0.85).setStrokeStyle(4, 0xffffff, 0.95);
+    this.jumpPad = this.scene.add.container(jumpX, jumpY).setAlpha(0.74);
+    const jCircle = this.scene.add.circle(0, 0, joyRadius, 0x4cd137, 0.86).setStrokeStyle(4, 0xffffff, 0.95);
     const jTxt = this.scene.add.text(0, 0, '▲\nLOMPAT', {
       fontFamily: 'Fredoka, Nunito, sans-serif',
-      fontSize: '17px',
+      fontSize: '16px',
       fontStyle: 'bold',
       align: 'center',
       color: '#ffffff',
@@ -192,114 +344,148 @@ export class UIManager {
     }).setOrigin(0.5);
     this.jumpPad.add([jCircle, jTxt]);
 
-    const syncPointers = () => {
-      if (this.scene.isPaused || this.scene.hasModal) {
-        this.joyThumb.setPosition(joyBaseX, joyBaseY);
-        this.gameScene.playerController?.setVirtualInput({ moveX: 0, left: false, right: false, jump: false });
-        return;
-      }
+    this.touchRoot.add([this.joyBase, this.joyThumb, this.jumpPad]);
 
-      const pointers = [this.scene.input.pointer1, this.scene.input.pointer2, this.scene.input.mousePointer];
-      let moveX = 0;
-      let jumpDown = false;
-      let joyFound = false;
+    if (!this.pointerListenersBound) {
+      this.pointerListenersBound = true;
 
-      for (const p of pointers) {
-        if (!p || !p.isDown) continue;
-        // Left half controls virtual joystick
-        const distJoy = Phaser.Math.Distance.Between(p.x, p.y, joyBaseX, joyBaseY);
-        if (distJoy <= 135 && p.x < width * 0.45) {
-          joyFound = true;
-          const clampedDist = Math.min(joyRadius - 8, distJoy);
-          const angle = Math.atan2(p.y - joyBaseY, p.x - joyBaseX);
-          this.joyThumb.setPosition(
-            joyBaseX + Math.cos(angle) * clampedDist,
-            joyBaseY + Math.sin(angle) * clampedDist
-          );
-          moveX = (Math.cos(angle) * clampedDist) / (joyRadius - 8);
+      const syncPointers = () => {
+        const m = this.touchMetrics;
+        if (!m || !this.joyThumb || !this.jumpPad) return;
+
+        if (this.scene.isPaused || this.scene.hasModal) {
+          this.joyThumb.setPosition(m.joyBaseX, m.joyBaseY);
+          this.gameScene.playerController?.setVirtualInput({ moveX: 0, left: false, right: false, jump: false });
+          return;
         }
 
-        // Right Jump Pad
-        if (Phaser.Math.Distance.Between(p.x, p.y, jumpX, jumpY) <= 82) {
-          jumpDown = true;
-        }
-      }
+        const pointers = [this.scene.input.pointer1, this.scene.input.pointer2, this.scene.input.mousePointer];
+        let moveX = 0;
+        let jumpDown = false;
+        let joyFound = false;
 
-      if (!joyFound) {
-        this.joyThumb.setPosition(joyBaseX, joyBaseY);
-      }
-      this.jumpPad.setAlpha(jumpDown ? 0.98 : 0.72);
-      this.gameScene.playerController?.setVirtualInput({
-        moveX,
-        left: moveX < -0.22,
-        right: moveX > 0.22,
-        jump: jumpDown
+        for (const p of pointers) {
+          if (!p || !p.isDown) continue;
+          const distJoy = Phaser.Math.Distance.Between(p.x, p.y, m.joyBaseX, m.joyBaseY);
+          if (distJoy <= 145 && p.x < m.width * 0.5) {
+            joyFound = true;
+            const clampedDist = Math.min(m.joyRadius - 8, distJoy);
+            const angle = Math.atan2(p.y - m.joyBaseY, p.x - m.joyBaseX);
+            this.joyThumb.setPosition(
+              m.joyBaseX + Math.cos(angle) * clampedDist,
+              m.joyBaseY + Math.sin(angle) * clampedDist
+            );
+            moveX = (Math.cos(angle) * clampedDist) / (m.joyRadius - 8);
+          }
+
+          if (Phaser.Math.Distance.Between(p.x, p.y, m.jumpX, m.jumpY) <= 90) {
+            jumpDown = true;
+          }
+        }
+
+        if (!joyFound) {
+          this.joyThumb.setPosition(m.joyBaseX, m.joyBaseY);
+        }
+        this.jumpPad.setAlpha(jumpDown ? 0.98 : 0.74);
+        this.gameScene.playerController?.setVirtualInput({
+          moveX,
+          left: moveX < -0.22,
+          right: moveX > 0.22,
+          jump: jumpDown
+        });
+      };
+
+      const onDown = () => {
+        AudioManager.init();
+        syncPointers();
+      };
+
+      this.scene.input.on('pointerdown', onDown);
+      this.scene.input.on('pointermove', syncPointers);
+      this.scene.input.on('pointerup', syncPointers);
+
+      this.scene.events.once('shutdown', () => {
+        this.scene.input.off('pointerdown', onDown);
+        this.scene.input.off('pointermove', syncPointers);
+        this.scene.input.off('pointerup', syncPointers);
       });
-    };
+    }
+  }
 
-    this.scene.input.on('pointerdown', () => {
-      AudioManager.init();
-      syncPointers();
-    });
-    this.scene.input.on('pointermove', syncPointers);
-    this.scene.input.on('pointerup', syncPointers);
+  handleResize() {
+    this.buildHUD();
   }
 
   updateHUD(stats) {
-    this.coinTxt.setText(`${stats.coins}/${stats.totalCoins}`);
-    this.scoreTxt.setText(`Skor: ${stats.score}`);
+    if (!stats) return;
+    this.lastStats = { ...this.lastStats, ...stats };
 
-    const mins = String(Math.floor(stats.elapsedSec / 60)).padStart(2, '0');
-    const secs = String(stats.elapsedSec % 60).padStart(2, '0');
-    this.levelBadgeTxt.setText(`LEVEL ${this.initData.levelNumber} • ⏱️ ${mins}:${secs}`);
+    if (this.coinTxt) this.coinTxt.setText(`${stats.coins}/${stats.totalCoins}`);
+    if (this.scoreTxt) this.scoreTxt.setText(`Skor: ${stats.score}`);
+
+    const mins = String(Math.floor((stats.elapsedSec || 0) / 60)).padStart(2, '0');
+    const secs = String((stats.elapsedSec || 0) % 60).padStart(2, '0');
+    if (this.levelBadgeTxt) {
+      this.levelBadgeTxt.setText(`LEVEL ${this.initData.levelNumber} • ⏱️ ${mins}:${secs}`);
+    }
 
     if (this.missionTxt && stats.missionDone) {
       this.missionTxt.setText(`✅ Misi Selesai: ${this.initData.mission.desc}`);
       this.missionTxt.setColor('#7effa1');
     }
 
-    this.heartIcons.forEach((h, idx) => {
-      if (idx < stats.lives) h.clearTint().setAlpha(1);
-      else h.setTint(0x2f3640).setAlpha(0.42);
-    });
-
-    this.starIcons.forEach((st, idx) => {
-      st.setFrame(idx < stats.liveStars ? 0 : 1);
-    });
-
-    this.kikoFace.setFrame(stats.faceFrame || 0);
-    if (stats.faceFrame !== 0) {
-      if (this.faceTimer) this.faceTimer.remove(false);
-      this.faceTimer = this.scene.time.delayedCall(650, () => {
-        if (this.kikoFace.active) this.kikoFace.setFrame(0);
+    if (this.heartIcons) {
+      this.heartIcons.forEach((h, idx) => {
+        if (idx < stats.lives) h.clearTint().setAlpha(1);
+        else h.setTint(0x2f3640).setAlpha(0.42);
       });
+    }
+
+    if (this.starIcons) {
+      this.starIcons.forEach((st, idx) => {
+        st.setFrame(idx < stats.liveStars ? 0 : 1);
+      });
+    }
+
+    if (this.kikoFace) {
+      this.kikoFace.setFrame(stats.faceFrame || 0);
+      if (stats.faceFrame !== 0) {
+        if (this.faceTimer) this.faceTimer.remove(false);
+        this.faceTimer = this.scene.time.delayedCall(650, () => {
+          if (this.kikoFace && this.kikoFace.active) this.kikoFace.setFrame(0);
+        });
+      }
     }
   }
 
   updatePowerUps(activeList = []) {
+    this.lastPowerUps = activeList;
     if (!this.powerUpContainer) return;
     this.powerUpContainer.removeAll(true);
     activeList.forEach((p, idx) => {
-      const y = idx * 42;
+      const y = idx * 38;
       const bg = this.scene.add.graphics();
       bg.fillStyle(0x10253b, 0.78);
-      bg.fillRoundedRect(0, y, 150, 34, 16);
+      bg.fillRoundedRect(0, y, 146, 32, 16);
       bg.fillStyle(0x4cd137, 0.9);
-      bg.fillRoundedRect(38, y + 10, Math.max(10, 100 * p.ratio), 14, 7);
-      const icon = this.scene.add.image(20, y + 17, p.iconKey).setScale(0.48);
+      bg.fillRoundedRect(36, y + 9, Math.max(10, 98 * p.ratio), 14, 7);
+      const icon = this.scene.add.image(19, y + 16, p.iconKey).setScale(0.46);
       this.powerUpContainer.add([bg, icon]);
     });
   }
 
-  updateBossBar({ visible, name, hp, maxHp }) {
-    this.bossBarContainer.setVisible(visible);
-    if (!visible) return;
-    this.bossNameTxt.setText(`👑 ${name} (${hp}/${maxHp})`);
+  updateBossBar(info = { visible: false, name: '', hp: 0, maxHp: 1 }) {
+    this.lastBossInfo = info;
+    if (!this.bossBarContainer) return;
+    this.bossBarContainer.setVisible(Boolean(info.visible));
+    if (!info.visible) return;
+    const barW = this.bossBarW || 430;
+    this.bossNameTxt.setText(`👑 ${info.name} (${info.hp}/${info.maxHp})`);
     this.bossFill.clear();
-    const ratio = Math.max(0, hp / Math.max(1, maxHp));
+    const ratio = Math.max(0, info.hp / Math.max(1, info.maxHp));
     this.bossFill.fillStyle(0xff4757, 1);
     if (ratio > 0) {
-      this.bossFill.fillRoundedRect(-212, -15, Math.max(24, 424 * ratio), 30, 14);
+      this.bossFill.fillRoundedRect(-(barW - 16) / 2, -14, Math.max(24, (barW - 16) * ratio), 28, 13);
     }
   }
 }

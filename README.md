@@ -12,6 +12,14 @@
 - **Koleksi** untuk melihat hadiah harian, pencapaian, dan ensiklopedia monster.
 - Progres level, koin, item, dan pengaturan disimpan di **penyimpanan lokal browser** (`localStorage`), sehingga data tersimpan pada browser/perangkat yang digunakan.
 
+## Pembaruan versi
+
+- Tampilan dan area permainan menyesuaikan ukuran layar, termasuk saat perangkat diputar, jendela browser diubah ukurannya, atau mode layar penuh diaktifkan.
+- Game dapat dimainkan dalam orientasi portrait maupun landscape. Kontrol sentuh dapat diatur ke mode otomatis, selalu tampil, atau disembunyikan.
+- Menu Pengaturan menyediakan kontrol volume musik dan efek suara, tombol layar penuh (jika didukung browser), serta opsi reset progres pemain.
+
+Mainkan versi web di [game-kiko.vercel.app](https://game-kiko.vercel.app).
+
 Tujuan utama setiap level adalah mencapai portal keluar sambil menghindari bahaya dan musuh. Selesaikan misi level dan kumpulkan koin serta bintang untuk membuka progres dan hadiah.
 
 ## Kontrol
@@ -22,7 +30,7 @@ Tujuan utama setiap level adalah mencapai portal keluar sambil menghindari bahay
 | Lompat dan double jump | `Spasi`, panah atas, atau `W` | Tombol lompat di layar |
 | Jeda / lanjutkan | `Esc` atau `P` | Tombol jeda pada HUD |
 
-Double jump dilakukan dengan menekan tombol lompat lagi saat Kiko masih di udara. Di perangkat layar kecil, game menampilkan tombol kontrol layar; pengaturannya dapat diubah di menu Pengaturan. Tampilan landscape disarankan untuk ruang bermain yang lebih nyaman.
+Double jump dilakukan dengan menekan tombol lompat lagi saat Kiko masih di udara. Di perangkat layar sentuh, kontrol dapat mengikuti deteksi perangkat secara otomatis atau diubah melalui menu Pengaturan. Tampilan menyesuaikan orientasi layar; landscape memberi ruang bermain yang lebih lebar.
 
 ## Menjalankan secara lokal
 

@@ -9,16 +9,25 @@ import { GameScene } from './scenes/GameScene.js';
 import { UIScene } from './scenes/UIScene.js';
 import { AudioManager } from './systems/AudioManager.js';
 import { LevelManager } from './systems/LevelManager.js';
+import {
+  attachResponsiveScaler,
+  computeLogicalViewport,
+  getContainerCssSize
+} from './systems/ResponsiveHelper.js';
+
+const initialCss = getContainerCssSize('game-container');
+const initialViewport = computeLogicalViewport(initialCss.width, initialCss.height);
 
 const config = {
   type: Phaser.AUTO,
   parent: 'game-container',
-  width: 1280,
-  height: 720,
+  width: initialViewport.width,
+  height: initialViewport.height,
   backgroundColor: '#1e90ff',
   scale: {
-    mode: Phaser.Scale.FIT,
-    autoCenter: Phaser.Scale.CENTER_BOTH
+    mode: Phaser.Scale.NONE,
+    autoCenter: Phaser.Scale.NO_CENTER,
+    fullscreenTarget: 'app-wrapper'
   },
   input: {
     activePointers: 3
@@ -43,6 +52,7 @@ const config = {
 };
 
 const game = new Phaser.Game(config);
+attachResponsiveScaler(game, 'game-container');
 
 // Expose game & LevelManager validator for live verification
 window.__KIKO_GAME__ = game;
@@ -51,24 +61,3 @@ window.__KIKO_LEVEL_MANAGER__ = LevelManager;
 const unlockAudio = () => AudioManager.init();
 window.addEventListener('pointerdown', unlockAudio, { once: true });
 window.addEventListener('keydown', unlockAudio, { once: true });
-
-const hintEl = document.getElementById('orientation-hint');
-const dismissBtn = document.getElementById('dismiss-hint-btn');
-let hintDismissed = false;
-
-function checkOrientation() {
-  if (hintDismissed || !hintEl) return;
-  const isSmallPortrait = window.innerWidth < 600 && window.innerHeight > window.innerWidth;
-  hintEl.classList.toggle('visible', isSmallPortrait);
-}
-
-if (dismissBtn) {
-  dismissBtn.addEventListener('click', () => {
-    hintDismissed = true;
-    hintEl.classList.remove('visible');
-    AudioManager.init();
-  });
-}
-
-window.addEventListener('resize', checkOrientation);
-checkOrientation();

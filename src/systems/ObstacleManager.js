@@ -75,7 +75,7 @@ export class ObstacleManager {
           const tile = this.staticGround.create(x, y, w.tileKey);
           tile.refreshBody();
         }
-        for (let r = seg.row + 1; r <= 12; r++) {
+        for (let r = seg.row + 1; r <= 15; r++) {
           this.scene.add.image(x, r * 64 + 32, w.tileKey).setTint(0xc8b6a6).setDepth(1);
         }
       }
@@ -292,11 +292,11 @@ export class ObstacleManager {
       this.lavaGraphic = this.scene.add.rectangle(
         levelData.widthPx / 2,
         this.lavaBaseY,
-        levelData.widthPx,
-        76,
+        levelData.widthPx + 800,
+        280,
         0xff4500,
         0.86
-      ).setDepth(19);
+      ).setOrigin(0.5, 0.135).setDepth(19);
       this.lavaTide = { amp: levelData.lavaTide.amp || 26 };
     }
   }

@@ -11,7 +11,8 @@ import { SaveManager } from '../systems/SaveManager.js';
 import { AudioManager } from '../systems/AudioManager.js';
 import { Player } from '../entities/Player.js';
 import { FoxCompanion } from '../entities/FoxCompanion.js';
-import { createFloatingText } from '../systems/UIHelper.js';
+import { createFloatingText, bindSceneResize } from '../systems/UIHelper.js';
+import { isTouchDevice } from '../systems/ResponsiveHelper.js';
 
 export class GameScene extends Phaser.Scene {
   constructor() {
@@ -107,9 +108,13 @@ export class GameScene extends Phaser.Scene {
       this.createTutorialSigns();
     }
 
-    // 12. Camera Follow
-    this.cameras.main.setBounds(0, 0, widthPx, heightPx);
+    // 12. Responsive Camera Follow & Resize Handling
+    this.updateCameraLayout(this.scale.width, this.scale.height);
     this.cameras.main.startFollow(this.player, true, 0.1, 0.12, 0, 22);
+
+    bindSceneResize(this, (w, h) => {
+      this.updateCameraLayout(w, h);
+    });
 
     // 13. Launch HUD / Virtual Joystick Scene
     this.scene.stop('UIScene');
@@ -131,6 +136,44 @@ export class GameScene extends Phaser.Scene {
     this.events.once('shutdown', () => {
       this.scene.stop('UIScene');
     });
+  }
+
+  updateCameraLayout(viewW, viewH) {
+    const cam = this.cameras.main;
+    if (!cam || !this.levelData) return;
+
+    const { widthPx, heightPx } = this.levelData;
+    const isPortrait = viewH > viewW;
+
+    let zoom = isPortrait
+      ? Phaser.Math.Clamp(viewW / 680, 0.72, 1.08)
+      : Phaser.Math.Clamp(viewH / 720, 0.72, 1.15);
+
+    // Ensure visible width never exceeds level width
+    zoom = Math.max(zoom, viewW / widthPx);
+
+    const visH = viewH / zoom;
+    let boundsY = 0;
+    let boundsH = heightPx;
+
+    if (visH > heightPx) {
+      const extraH = visH - heightPx;
+      const mode = SaveManager.getSettings().touchControls;
+      const touchVisible = mode === 'always' || (mode === 'auto' && isTouchDevice(this));
+      const bottomPad = touchVisible && isPortrait
+        ? Math.min(200, extraH * 0.34)
+        : Math.min(64, extraH * 0.25);
+
+      boundsY = -(extraH - bottomPad);
+      boundsH = visH;
+    }
+
+    cam.setZoom(zoom);
+    cam.setBounds(0, boundsY, widthPx, boundsH);
+
+    if (this.worldManager) {
+      this.worldManager.layout(viewW, viewH, zoom);
+    }
   }
 
   setupParticles() {

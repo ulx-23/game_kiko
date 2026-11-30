@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { ENEMY_CATALOG } from '../config/worlds.js';
+import { bindSceneResize } from '../systems/UIHelper.js';
 
 export class BootScene extends Phaser.Scene {
   constructor() {
@@ -7,40 +8,82 @@ export class BootScene extends Phaser.Scene {
   }
 
   preload() {
-    const { width, height } = this.scale;
+    let progressVal = 0;
 
     const bg = this.add.graphics();
-    bg.fillGradientStyle(0x1a8cff, 0x1a8cff, 0x6dd5fa, 0x6dd5fa, 1);
-    bg.fillRect(0, 0, width, height);
-
-    const title = this.add.text(width / 2, height / 2 - 64, 'PETUALANGAN SI KIKO', {
+    const title = this.add.text(0, 0, 'PETUALANGAN SI KIKO', {
       fontFamily: 'Fredoka, Nunito, sans-serif',
       fontSize: '44px',
       fontStyle: 'bold',
       color: '#ffe047',
       stroke: '#3b1d04',
-      strokeThickness: 8
+      strokeThickness: 8,
+      align: 'center'
     }).setOrigin(0.5);
 
-    const sub = this.add.text(width / 2, height / 2 - 14, 'Memuat Adventure World (50 Level)...', {
+    const sub = this.add.text(0, 0, 'Memuat Adventure World (50 Level)...', {
       fontFamily: 'Fredoka, Nunito, sans-serif',
       fontSize: '20px',
       color: '#ffffff',
       stroke: '#163859',
-      strokeThickness: 4
+      strokeThickness: 4,
+      align: 'center'
     }).setOrigin(0.5);
 
     const barBox = this.add.graphics();
-    barBox.fillStyle(0x163859, 0.72);
-    barBox.fillRoundedRect(width / 2 - 220, height / 2 + 24, 440, 30, 15);
-    barBox.lineStyle(3, 0xffffff, 0.9);
-    barBox.strokeRoundedRect(width / 2 - 220, height / 2 + 24, 440, 30, 15);
-
     const barFill = this.add.graphics();
-    this.load.on('progress', (val) => {
+
+    const drawBootUI = (w, h) => {
+      const barW = Math.min(440, w - 64);
+      const titleSize = Math.min(44, Math.max(26, Math.round(w * 0.055)));
+      const subSize = Math.min(20, Math.max(14, Math.round(w * 0.028)));
+
+      bg.clear();
+      bg.fillGradientStyle(0x1a8cff, 0x1a8cff, 0x6dd5fa, 0x6dd5fa, 1);
+      bg.fillRect(0, 0, w, h);
+
+      title.setFontSize(titleSize);
+      title.setWordWrapWidth(w - 40);
+      title.setPosition(w / 2, h / 2 - 64);
+
+      sub.setFontSize(subSize);
+      sub.setWordWrapWidth(w - 40);
+      sub.setPosition(w / 2, h / 2 - 14);
+
+      barBox.clear();
+      barBox.fillStyle(0x163859, 0.72);
+      barBox.fillRoundedRect(w / 2 - barW / 2, h / 2 + 24, barW, 30, 15);
+      barBox.lineStyle(3, 0xffffff, 0.9);
+      barBox.strokeRoundedRect(w / 2 - barW / 2, h / 2 + 24, barW, 30, 15);
+
       barFill.clear();
       barFill.fillStyle(0x5cd82a, 1);
-      barFill.fillRoundedRect(width / 2 - 214, height / 2 + 30, Math.max(20, 428 * val), 18, 9);
+      barFill.fillRoundedRect(
+        w / 2 - (barW - 12) / 2,
+        h / 2 + 30,
+        Math.max(20, (barW - 12) * progressVal),
+        18,
+        9
+      );
+    };
+
+    drawBootUI(this.scale.width, this.scale.height);
+    bindSceneResize(this, drawBootUI);
+
+    this.load.on('progress', (val) => {
+      progressVal = val;
+      const w = this.scale.width;
+      const h = this.scale.height;
+      const barW = Math.min(440, w - 64);
+      barFill.clear();
+      barFill.fillStyle(0x5cd82a, 1);
+      barFill.fillRoundedRect(
+        w / 2 - (barW - 12) / 2,
+        h / 2 + 30,
+        Math.max(20, (barW - 12) * val),
+        18,
+        9
+      );
     });
 
     this.load.on('complete', () => {

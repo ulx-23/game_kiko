@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { UIManager } from '../systems/UIManager.js';
 import { AudioManager } from '../systems/AudioManager.js';
 import { WORLDS } from '../config/worlds.js';
-import { createCartoonButton } from '../systems/UIHelper.js';
+import { createCartoonButton, createFullscreenButton, bindSceneResize } from '../systems/UIHelper.js';
 
 export class UIScene extends Phaser.Scene {
   constructor() {
@@ -15,6 +15,7 @@ export class UIScene extends Phaser.Scene {
     this.worldId = data?.worldId || 1;
     this.isPaused = false;
     this.hasModal = false;
+    this.activeModal = null;
   }
 
   create() {
@@ -47,6 +48,15 @@ export class UIScene extends Phaser.Scene {
     this.escKey.on('down', () => this.togglePause());
     this.pKey.on('down', () => this.togglePause());
 
+    bindSceneResize(this, () => {
+      this.uiManager.handleResize();
+      if (this.activeModal) {
+        if (this.activeModal.type === 'pause') this.showPauseModal();
+        else if (this.activeModal.type === 'win') this.showWinModal(this.activeModal.res, true);
+        else if (this.activeModal.type === 'gameover') this.showGameOverModal(this.activeModal.res);
+      }
+    });
+
     this.events.once('shutdown', () => {
       this.gameScene.events.off('hud-update', onHud);
       this.gameScene.events.off('powerup-hud', onPowerUps);
@@ -57,12 +67,13 @@ export class UIScene extends Phaser.Scene {
   }
 
   showLevelIntroBanner(width) {
-    const banner = this.add.container(width / 2, 165).setAlpha(0);
+    const bannerW = Math.min(500, width - 36);
+    const banner = this.add.container(width / 2, 175).setAlpha(0);
     const bg = this.add.graphics();
     bg.fillStyle(this.initData.isBoss ? 0x6e1423 : 0x8c521e, 0.94);
-    bg.fillRoundedRect(-250, -36, 500, 72, 22);
+    bg.fillRoundedRect(-bannerW / 2, -36, bannerW, 72, 22);
     bg.lineStyle(4, 0xffe047, 1);
-    bg.strokeRoundedRect(-250, -36, 500, 72, 22);
+    bg.strokeRoundedRect(-bannerW / 2, -36, bannerW, 72, 22);
 
     const t1 = this.add.text(
       0,
@@ -70,7 +81,7 @@ export class UIScene extends Phaser.Scene {
       `${(this.initData.worldName || '').toUpperCase()} • LEVEL ${this.levelNumber}/50`,
       {
         fontFamily: 'Fredoka, Nunito, sans-serif',
-        fontSize: '15px',
+        fontSize: bannerW < 380 ? '13px' : '15px',
         fontStyle: 'bold',
         color: '#ffe047'
       }
@@ -78,7 +89,7 @@ export class UIScene extends Phaser.Scene {
 
     const t2 = this.add.text(0, 14, this.initData.title || '', {
       fontFamily: 'Fredoka, Nunito, sans-serif',
-      fontSize: '22px',
+      fontSize: bannerW < 380 ? '18px' : '22px',
       fontStyle: 'bold',
       color: '#ffffff'
     }).setOrigin(0.5);
@@ -87,7 +98,7 @@ export class UIScene extends Phaser.Scene {
     this.tweens.add({
       targets: banner,
       alpha: 1,
-      y: 152,
+      y: 162,
       duration: 300,
       hold: 1750,
       yoyo: true,
@@ -109,12 +120,14 @@ export class UIScene extends Phaser.Scene {
 
   resumeGameplay() {
     this.isPaused = false;
+    this.activeModal = null;
     this.modalContainer.removeAll(true);
     this.modalContainer.setVisible(false);
     this.scene.resume('GameScene');
   }
 
   showPauseModal() {
+    this.activeModal = { type: 'pause' };
     const { width, height } = this.scale;
     this.modalContainer.removeAll(true);
     this.modalContainer.setVisible(true);
@@ -123,61 +136,95 @@ export class UIScene extends Phaser.Scene {
     const cx = width / 2;
     const cy = height / 2;
 
+    const fsBtnSample = createFullscreenButton(this, {
+      x: cx,
+      y: cy,
+      width: 260,
+      height: 50,
+      radius: 20,
+      fontSize: 19,
+      iconOnly: false
+    });
+    const hasFs = Boolean(fsBtnSample);
+
+    const boxW = Math.min(460, width - 32);
+    const targetH = hasFs ? 495 : 440;
+    const boxH = Math.min(targetH, height - 32);
+    const s = boxH / targetH;
+    const btnW = Math.min(290, boxW - 56);
+    const btnH = Math.round(52 * Math.max(0.82, s));
+    const step = Math.round(68 * Math.max(0.82, s));
+
     const box = this.add.graphics();
     box.fillStyle(0xfffdf6, 1);
-    box.fillRoundedRect(cx - 230, cy - 220, 460, 440, 32);
+    box.fillRoundedRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 30);
     box.lineStyle(6, 0xc97a2b, 1);
-    box.strokeRoundedRect(cx - 230, cy - 220, 460, 440, 32);
+    box.strokeRoundedRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 30);
 
-    const title = this.add.text(cx, cy - 166, '⏸️  PERMAINAN DIJEDA', {
+    const title = this.add.text(cx, cy - boxH / 2 + 44 * s, '⏸️  PERMAINAN DIJEDA', {
       fontFamily: 'Fredoka, Nunito, sans-serif',
-      fontSize: '27px',
+      fontSize: `${Math.round(26 * Math.max(0.82, s))}px`,
       fontStyle: 'bold',
       color: '#d35400'
     }).setOrigin(0.5);
 
+    let btnY = cy - boxH / 2 + 108 * s;
+
     const btnResume = createCartoonButton(this, {
-      x: cx, y: cy - 86, width: 290, height: 56,
+      x: cx, y: btnY, width: btnW, height: btnH,
       label: '▶  LANJUTKAN',
-      fillTop: 0x6ee03b, fillBottom: 0x35a112, strokeColor: 0x1d5c07, shadowColor: 0x1d5c07, fontSize: 22,
+      fillTop: 0x6ee03b, fillBottom: 0x35a112, strokeColor: 0x1d5c07, shadowColor: 0x1d5c07, fontSize: 21,
       onClick: () => this.resumeGameplay()
     });
+    btnY += step;
 
     const btnRestart = createCartoonButton(this, {
-      x: cx, y: cy - 12, width: 290, height: 56,
+      x: cx, y: btnY, width: btnW, height: btnH,
       label: '🔄  ULANGI LEVEL',
-      fillTop: 0x48dbfb, fillBottom: 0x0abde3, strokeColor: 0x084c61, shadowColor: 0x084c61, fontSize: 21,
+      fillTop: 0x48dbfb, fillBottom: 0x0abde3, strokeColor: 0x084c61, shadowColor: 0x084c61, fontSize: 20,
       onClick: () => {
+        this.activeModal = null;
         this.scene.stop('GameScene');
         this.scene.start('GameScene', { levelNumber: this.levelNumber });
       }
     });
+    btnY += step;
 
     const btnMap = createCartoonButton(this, {
-      x: cx, y: cy + 62, width: 290, height: 56,
+      x: cx, y: btnY, width: btnW, height: btnH,
       label: '🗺️  WORLD MAP',
-      fillTop: 0xffb338, fillBottom: 0xe66b0b, strokeColor: 0x612b02, shadowColor: 0x612b02, fontSize: 21,
+      fillTop: 0xffb338, fillBottom: 0xe66b0b, strokeColor: 0x612b02, shadowColor: 0x612b02, fontSize: 20,
       onClick: () => {
+        this.activeModal = null;
         this.scene.stop('GameScene');
         this.scene.start('LevelSelectScene', { worldId: this.worldId });
       }
     });
+    btnY += step;
 
     const btnMenu = createCartoonButton(this, {
-      x: cx, y: cy + 136, width: 290, height: 56,
+      x: cx, y: btnY, width: btnW, height: btnH,
       label: '🏠  MENU UTAMA',
-      fillTop: 0xff7675, fillBottom: 0xd63031, strokeColor: 0x5c0e0e, shadowColor: 0x5c0e0e, fontSize: 21,
+      fillTop: 0xff7675, fillBottom: 0xd63031, strokeColor: 0x5c0e0e, shadowColor: 0x5c0e0e, fontSize: 20,
       onClick: () => {
+        this.activeModal = null;
         this.scene.stop('GameScene');
         this.scene.start('MenuScene');
       }
     });
 
     this.modalContainer.add([dimmer, box, title, btnResume, btnRestart, btnMap, btnMenu]);
+
+    if (fsBtnSample) {
+      btnY += step;
+      fsBtnSample.setPosition(cx, btnY);
+      this.modalContainer.add(fsBtnSample);
+    }
   }
 
-  showWinModal(res) {
+  showWinModal(res, skipStarAnim = false) {
     this.hasModal = true;
+    this.activeModal = { type: 'win', res };
     const { width, height } = this.scale;
     this.modalContainer.removeAll(true);
     this.modalContainer.setVisible(true);
@@ -186,11 +233,15 @@ export class UIScene extends Phaser.Scene {
     const cx = width / 2;
     const cy = height / 2;
 
+    const cardW = Math.min(580, width - 32);
+    const cardH = Math.min(510, height - 36);
+    const s = cardH / 510;
+
     const card = this.add.graphics();
     card.fillStyle(0xfffdf6, 1);
-    card.fillRoundedRect(cx - 290, cy - 255, 580, 510, 34);
+    card.fillRoundedRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 32);
     card.lineStyle(6, 0xffb338, 1);
-    card.strokeRoundedRect(cx - 290, cy - 255, 580, 510, 34);
+    card.strokeRoundedRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 32);
 
     const isFinal50 = res.levelNumber >= 50;
     const enteringNewWorld = res.levelNumber % 10 === 0 && !isFinal50;
@@ -198,58 +249,68 @@ export class UIScene extends Phaser.Scene {
 
     const headerTxt = this.add.text(
       cx,
-      cy - 205,
+      cy - 200 * s,
       isFinal50
         ? '🏆 SELAMAT! 50 LEVEL TAMAT! 🏆'
         : enteringNewWorld
-        ? `🎉 DUNIA ${res.worldId} SELESAI! MENUJU ${nextWorldName.toUpperCase()}!`
+        ? `🎉 DUNIA ${res.worldId} SELESAI!\nMENUJU ${nextWorldName.toUpperCase()}!`
         : `🎉 LEVEL ${res.levelNumber} SELESAI! 🎉`,
       {
         fontFamily: 'Fredoka, Nunito, sans-serif',
-        fontSize: enteringNewWorld ? '21px' : '26px',
+        fontSize: `${Math.round((enteringNewWorld ? 20 : 25) * Math.min(1, cardW / 540))}px`,
         fontStyle: 'bold',
-        color: '#e67e22'
+        color: '#e67e22',
+        align: 'center',
+        wordWrap: { width: cardW - 44 }
       }
     ).setOrigin(0.5);
 
     this.modalContainer.add([dimmer, card, headerTxt]);
 
-    for (let s = 1; s <= 3; s++) {
-      const earned = s <= res.stars;
-      const st = this.add.image(cx + (s - 2) * 86, cy - 128, 'star_sheet', earned ? 0 : 1).setScale(0);
+    for (let i = 1; i <= 3; i++) {
+      const earned = i <= res.stars;
+      const targetScale = earned ? 1.28 * s : 0.96 * s;
+      const st = this.add.image(cx + (i - 2) * Math.min(86, cardW * 0.16), cy - 120 * s, 'star_sheet', earned ? 0 : 1)
+        .setScale(skipStarAnim ? targetScale : 0);
       this.modalContainer.add(st);
-      this.tweens.add({
-        targets: st,
-        scale: earned ? 1.32 : 1.0,
-        duration: 340,
-        delay: s * 160,
-        ease: 'Back.easeOut'
-      });
+      if (!skipStarAnim) {
+        this.tweens.add({
+          targets: st,
+          scale: targetScale,
+          duration: 340,
+          delay: i * 160,
+          ease: 'Back.easeOut'
+        });
+      }
     }
 
     const statsLine = this.add.text(
       cx,
-      cy - 50,
-      `🪙 Koin: ${res.coins}/${res.totalCoins}   •   ⏱️ Waktu: ${res.elapsedSec}d   •   🏅 Skor: ${res.score}`,
+      cy - 44 * s,
+      `🪙 Koin: ${res.coins}/${res.totalCoins}  •  ⏱️ Waktu: ${res.elapsedSec}d  •  🏅 Skor: ${res.score}`,
       {
         fontFamily: 'Fredoka, Nunito, sans-serif',
-        fontSize: '18px',
+        fontSize: `${Math.round(17 * Math.min(1, cardW / 520))}px`,
         fontStyle: 'bold',
-        color: '#2d3436'
+        color: '#2d3436',
+        align: 'center',
+        wordWrap: { width: cardW - 36 }
       }
     ).setOrigin(0.5);
 
     const missionLine = this.add.text(
       cx,
-      cy - 16,
+      cy - 6 * s,
       res.missionDone
         ? `✅ Misi Bonus Selesai: ${res.missionDesc}`
         : `🎯 Misi Bonus (Opsional): ${res.missionDesc}`,
       {
         fontFamily: 'Fredoka, Nunito, sans-serif',
-        fontSize: '15px',
+        fontSize: `${Math.round(15 * Math.min(1, cardW / 520))}px`,
         fontStyle: 'bold',
-        color: res.missionDone ? '#009432' : '#636e72'
+        color: res.missionDone ? '#009432' : '#636e72',
+        align: 'center',
+        wordWrap: { width: cardW - 40 }
       }
     ).setOrigin(0.5);
 
@@ -258,13 +319,15 @@ export class UIScene extends Phaser.Scene {
     if (res.newAchievements && res.newAchievements.length > 0) {
       const achToast = this.add.text(
         cx,
-        cy + 16,
+        cy + 26 * s,
         `🏅 Achievement Terbuka: ${res.newAchievements.map((a) => a.title).join(', ')}!`,
         {
           fontFamily: 'Fredoka, Nunito, sans-serif',
-          fontSize: '15px',
+          fontSize: '14px',
           fontStyle: 'bold',
-          color: '#8e44ad'
+          color: '#8e44ad',
+          align: 'center',
+          wordWrap: { width: cardW - 40 }
         }
       ).setOrigin(0.5);
       this.modalContainer.add(achToast);
@@ -275,16 +338,17 @@ export class UIScene extends Phaser.Scene {
 
     const nextBtn = createCartoonButton(this, {
       x: cx,
-      y: cy + 88,
-      width: 340,
-      height: 60,
+      y: cy + 90 * s,
+      width: Math.min(340, cardW - 48),
+      height: Math.round(58 * Math.max(0.84, s)),
       label: isFinal50 ? '🏆  RAYAKAN DI MENU KOLEKSI' : `▶  LANJUT LEVEL ${nextLevel}`,
       fillTop: 0x6ee03b,
       fillBottom: 0x35a112,
       strokeColor: 0x1d5c07,
       shadowColor: 0x1d5c07,
-      fontSize: 22,
+      fontSize: cardW < 440 ? 19 : 22,
       onClick: () => {
+        this.activeModal = null;
         this.scene.stop('GameScene');
         if (isFinal50) {
           this.scene.start('CollectionScene');
@@ -294,35 +358,40 @@ export class UIScene extends Phaser.Scene {
       }
     });
 
+    const subBtnW = Math.min(215, (cardW - 56) / 2);
+    const subGap = subBtnW / 2 + 10;
+
     const replayBtn = createCartoonButton(this, {
-      x: cx - 120,
-      y: cy + 174,
-      width: 215,
-      height: 52,
+      x: cx - subGap,
+      y: cy + 172 * s,
+      width: subBtnW,
+      height: Math.round(50 * Math.max(0.84, s)),
       label: '🔄 ULANGI',
       fillTop: 0x48dbfb,
       fillBottom: 0x0abde3,
       strokeColor: 0x084c61,
       shadowColor: 0x084c61,
-      fontSize: 19,
+      fontSize: cardW < 440 ? 17 : 19,
       onClick: () => {
+        this.activeModal = null;
         this.scene.stop('GameScene');
         this.scene.start('GameScene', { levelNumber: res.levelNumber });
       }
     });
 
     const mapBtn = createCartoonButton(this, {
-      x: cx + 120,
-      y: cy + 174,
-      width: 215,
-      height: 52,
+      x: cx + subGap,
+      y: cy + 172 * s,
+      width: subBtnW,
+      height: Math.round(50 * Math.max(0.84, s)),
       label: '🗺️ WORLD MAP',
       fillTop: 0xffb338,
       fillBottom: 0xe66b0b,
       strokeColor: 0x612b02,
       shadowColor: 0x612b02,
-      fontSize: 19,
+      fontSize: cardW < 440 ? 16 : 19,
       onClick: () => {
+        this.activeModal = null;
         this.scene.stop('GameScene');
         this.scene.start('LevelSelectScene', { worldId: nextWorldId });
       }
@@ -331,8 +400,10 @@ export class UIScene extends Phaser.Scene {
     this.modalContainer.add([nextBtn, replayBtn, mapBtn]);
   }
 
-  showGameOverModal({ levelNumber, worldId, score }) {
+  showGameOverModal(res) {
     this.hasModal = true;
+    this.activeModal = { type: 'gameover', res };
+    const { levelNumber, worldId, score } = res;
     const { width, height } = this.scale;
     this.modalContainer.removeAll(true);
     this.modalContainer.setVisible(true);
@@ -341,38 +412,48 @@ export class UIScene extends Phaser.Scene {
     const cx = width / 2;
     const cy = height / 2;
 
+    const cardW = Math.min(490, width - 32);
+    const cardH = Math.min(400, height - 36);
+    const s = cardH / 400;
+
     const card = this.add.graphics();
     card.fillStyle(0xfffdf6, 1);
-    card.fillRoundedRect(cx - 245, cy - 200, 490, 400, 32);
+    card.fillRoundedRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 32);
     card.lineStyle(6, 0xff7675, 1);
-    card.strokeRoundedRect(cx - 245, cy - 200, 490, 400, 32);
+    card.strokeRoundedRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 32);
 
-    const face = this.add.image(cx, cy - 130, 'kiko_face', 2).setScale(1.1);
-    const title = this.add.text(cx, cy - 64, 'Yah, Nyawa Kiko Habis!', {
+    const face = this.add.image(cx, cy - 128 * s, 'kiko_face', 2).setScale(1.1 * s);
+    const title = this.add.text(cx, cy - 62 * s, 'Yah, Nyawa Kiko Habis!', {
       fontFamily: 'Fredoka, Nunito, sans-serif',
-      fontSize: '27px',
+      fontSize: `${Math.round(26 * Math.min(1, cardW / 440))}px`,
       fontStyle: 'bold',
-      color: '#d63031'
+      color: '#d63031',
+      align: 'center',
+      wordWrap: { width: cardW - 40 }
     }).setOrigin(0.5);
 
-    const sub = this.add.text(cx, cy - 24, `Ayo semangat lagi! Skor kamu: ${score}`, {
+    const sub = this.add.text(cx, cy - 22 * s, `Ayo semangat lagi! Skor kamu: ${score}`, {
       fontFamily: 'Fredoka, Nunito, sans-serif',
-      fontSize: '19px',
-      color: '#57606f'
+      fontSize: `${Math.round(18 * Math.min(1, cardW / 440))}px`,
+      color: '#57606f',
+      align: 'center',
+      wordWrap: { width: cardW - 40 }
     }).setOrigin(0.5);
 
+    const btnW = Math.min(280, cardW - 56);
     const retryBtn = createCartoonButton(this, {
       x: cx,
-      y: cy + 48,
-      width: 280,
-      height: 58,
+      y: cy + 48 * s,
+      width: btnW,
+      height: Math.round(56 * Math.max(0.84, s)),
       label: '🔄  COBA LAGI',
       fillTop: 0x6ee03b,
       fillBottom: 0x35a112,
       strokeColor: 0x1d5c07,
       shadowColor: 0x1d5c07,
-      fontSize: 23,
+      fontSize: 22,
       onClick: () => {
+        this.activeModal = null;
         this.scene.stop('GameScene');
         this.scene.start('GameScene', { levelNumber });
       }
@@ -380,9 +461,9 @@ export class UIScene extends Phaser.Scene {
 
     const mapBtn = createCartoonButton(this, {
       x: cx,
-      y: cy + 124,
-      width: 280,
-      height: 52,
+      y: cy + 124 * s,
+      width: btnW,
+      height: Math.round(52 * Math.max(0.84, s)),
       label: '🗺️  WORLD MAP',
       fillTop: 0xffb338,
       fillBottom: 0xe66b0b,
@@ -390,6 +471,7 @@ export class UIScene extends Phaser.Scene {
       shadowColor: 0x612b02,
       fontSize: 20,
       onClick: () => {
+        this.activeModal = null;
         this.scene.stop('GameScene');
         this.scene.start('LevelSelectScene', { worldId });
       }
